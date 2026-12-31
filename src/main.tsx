@@ -3,7 +3,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from 
 import { motion, useReducedMotion } from 'framer-motion';
 import { Avatar } from './Avatar.tsx';
 import { Dialog, Setup } from './Setup.tsx';
-import { emptyGame, gameTitle, personName, randomIndex, type Assignment, type Config, type Game } from './model.ts';
+import { activeConfig, emptyGame, gameTitle, personName, randomIndex, type Assignment, type Config, type Game } from './model.ts';
 import { exportResults } from './results.ts';
 import { background, effect, enableAudio } from './sound.ts';
 import { defaults, load, save, type State } from './storage.ts';
@@ -62,7 +62,9 @@ function App() {
   const worker = useRef<Worker | undefined>(undefined);
   const reduced = useReducedMotion();
   const { config, game, settings } = state;
-  const { people, teams } = config;
+  const active = activeConfig(config);
+  const { people, teams } = active;
+  const labels = config.dance ? { unit: 'Paar', units: 'Paare', title: 'Tanzpaare', draw: 'Paarauslosung' } : { unit: 'Team', units: 'Teams', title: 'Teams', draw: 'Teamauslosung' };
   const title = gameTitle(config);
   const words = title.split(/\s+/);
   const titleAccent = words.pop();
@@ -184,7 +186,7 @@ function App() {
   }
   async function results(format: 'pdf' | 'png') {
     setBusyExport(true); setNotice('');
-    try { await exportResults(config, game, format); }
+    try { await exportResults(active, game, format); }
     catch { setNotice('Der Ergebnisexport ist fehlgeschlagen.'); }
     finally { setBusyExport(false); }
   }
@@ -239,8 +241,8 @@ function App() {
       </div>
     </div></header>
     <main>
-      <div className="heading"><div><p className="eyebrow"><span aria-hidden="true">✦</span> Teamauslosung</p><h1>{words.length > 0 && words.join(' ') + ' '}<em>{titleAccent}</em></h1></div>
-        <div className="summary"><span><Icon name="people" /> <b>{people.length}</b> Teilnehmende</span><span><Icon name="trophy" /> <b>{teams.length}</b> Teams</span></div></div>
+      <div className="heading"><div><p className="eyebrow"><span aria-hidden="true">✦</span> {labels.draw}</p><h1>{words.length > 0 && words.join(' ') + ' '}<em>{titleAccent}</em></h1></div>
+        <div className="summary"><span><Icon name="people" /> <b>{people.length}</b> Teilnehmende</span><span><Icon name="trophy" /> <b>{teams.length}</b> {labels.title}</span></div></div>
       {(notice || storageError) && <div className="notices">{notice && <p role="alert" className="error">{notice}</p>}{storageError && <p role="alert" className="error">{storageError}</p>}</div>}
       <div className="game-grid">
         <section className={'board ' + (finished ? 'board-finale' : '')} aria-label="Spielbrett">
@@ -250,18 +252,18 @@ function App() {
               <motion.div key={finished ? 'final' : !game.started ? 'start' : stage === 'opening' ? 'opening' : stage === 'roll' ? 'roll' : current?.id ?? String(game.turns.length)}
                 className="stage" initial={skip ? false : { opacity: 0, scale: .94, y: 8 }} animate={skip ? undefined : { opacity: 1, scale: 1, y: 0 }} transition={{ duration: skip ? 0 : .18 }}>
                 {finished ? <>
-                  <div className="welcome-icon" aria-hidden="true">🏆</div><h2>Die Teams stehen!</h2><p>{game.turns.length} Teilnehmende wurden auf {teams.length} Teams verteilt.</p>
+                  <div className="welcome-icon" aria-hidden="true">🏆</div><h2>Die {labels.title} stehen!</h2><p>{game.turns.length} Teilnehmende wurden auf {teams.length} {labels.title} verteilt.</p>
                   <div className="actions board-actions"><button className="button primary" disabled={busyExport} onClick={() => results('pdf')}>PDF speichern</button><button className="button secondary" disabled={busyExport} onClick={() => results('png')}>PNG speichern</button></div>
                 </> : !game.started ? <>
-                  <div className="welcome-icon" aria-hidden="true">🎲</div><h2>Wer landet wo?</h2><p>Ein Würfelwurf bringt dich ins Team.</p>
+                  <div className="welcome-icon" aria-hidden="true">🎲</div><h2>{config.dance ? 'Wer tanzt mit wem?' : 'Wer landet wo?'}</h2><p>{config.dance ? 'Der Würfel stellt die Tanzpaare zusammen.' : 'Ein Würfelwurf bringt dich ins Team.'}</p>
                   <button className="button primary start" disabled={!loaded || !!stage} onClick={start}><Icon name={stage === 'check' ? 'check' : 'play'} />{stage === 'check' ? 'Regeln werden geprüft…' : 'Spiel starten'}</button>
                 </> : stage === 'opening' ? <>
                   <div className="welcome-icon" aria-hidden="true">✦</div><h2>Willkommen!</h2><p>Die Auslosung beginnt.</p><ul className="opening-roster" aria-label="Teilnehmende auf dem Spielbrett">{people.map(p => <li key={p.id} title={personName(p)}><Avatar person={p} /></li>)}</ul>
                 </> : stage === 'roll' && pending ? <>
-                  {paused ? <span className="welcome-icon" aria-hidden="true">⏸</span> : <Suspense fallback={<div className="dice"><span className="fallback-rolling">⚄</span></div>}><Dice faces={faceCount} result={pending.face} duration={rollTime} /></Suspense>}<h2>{displayName}</h2><p>{paused ? 'Der Wurf pausiert.' : faceCount + (faceCount === 1 ? ' mögliches Team' : ' mögliche Teams')}</p>
+                  {paused ? <span className="welcome-icon" aria-hidden="true">⏸</span> : <Suspense fallback={<div className="dice"><span className="fallback-rolling">⚄</span></div>}><Dice faces={faceCount} result={pending.face} duration={rollTime} /></Suspense>}<h2>{displayName}</h2><p>{paused ? 'Der Wurf pausiert.' : faceCount + (faceCount === 1 ? ' mögliches ' + labels.unit : ' mögliche ' + labels.units)}</p>
                 </> : current ? <>
                   <Avatar person={current} className="hero-avatar" /><p className="stage-label">Am Zug</p><h2>{displayName}</h2>
-                  <button className="button primary start" onClick={roll} disabled={paused || !!stage}><Icon name="dice" />{stage === 'check' ? 'Teams werden geprüft…' : 'Würfeln'}</button>
+                  <button className="button primary start" onClick={roll} disabled={paused || !!stage}><Icon name="dice" />{stage === 'check' ? labels.units + ' werden geprüft…' : 'Würfeln'}</button>
                 </> : lastTeam && lastPerson ? <>
                   <Avatar person={lastPerson} className="hero-avatar" /><p className="stage-label">Wurf {last?.face} · {displayName}</p><h2 style={{ color: lastTeam.color }}>{lastTeam.symbol} {lastTeam.name}</h2>
                   <button className="button primary start" onClick={next} disabled={paused || !!stage}><Icon name="people" />Nächste Person</button>
@@ -272,7 +274,7 @@ function App() {
           <div className="board-bottom"><div className="track" role="progressbar" aria-label="Auslosungsfortschritt" aria-valuenow={progress}><span style={{ width: progress + '%' }} /></div><span>{progress} %</span></div>
         </section>
         <section className={'panel teams-panel' + (finished ? ' results-panel' : '')} aria-labelledby="team-heading">
-          <div className="panel-head"><span className="panel-icon"><Icon name="trophy" /></span><div><h2 id="team-heading">Die Teams</h2><p>{finished ? 'Ergebnis der Auslosung' : 'Stand der Auslosung'}</p></div></div>
+          <div className="panel-head"><span className="panel-icon"><Icon name="trophy" /></span><div><h2 id="team-heading">Die {labels.title}</h2><p>{finished ? 'Ergebnis der Auslosung' : 'Stand der Auslosung'}</p></div></div>
           <ul className="team-list">{teams.map(team => {
             const members = game.turns.filter(turn => turn.team === team.id).map(turn => people.find(p => p.id === turn.person)!);
             return <li key={team.id} className={flash === team.id ? 'team-card glowing' : 'team-card'} style={{ '--team-color': team.color } as CSSProperties}>
@@ -283,9 +285,9 @@ function App() {
         </section>
       </div>
       <div className="lower-grid">
-        <section className="panel queue" aria-labelledby="queue-heading"><div className="panel-head"><span className="panel-icon"><Icon name="people" /></span><div><h2 id="queue-heading">Auf dem Spielbrett</h2><p>{remaining.length} noch ohne Team</p></div></div>
+        <section className="panel queue" aria-labelledby="queue-heading"><div className="panel-head"><span className="panel-icon"><Icon name="people" /></span><div><h2 id="queue-heading">Auf dem Spielbrett</h2><p>{remaining.length} noch ohne {labels.unit}</p></div></div>
           <motion.ul className="queue-list" layout={!skip}>{remaining.map((p, i) => <motion.li key={p.id} layout={!skip} className={current?.id === p.id ? 'active' : ''} initial={skip ? false : { opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} transition={{ delay: game.started || skip ? 0 : Math.min(i * .025, .32) }}><Avatar person={p} /><span>{personName(p)}</span></motion.li>)}
-          {!remaining.length && <li className="queue-empty">Alle Teilnehmenden haben ein Team.</li>}</motion.ul>
+          {!remaining.length && <li className="queue-empty">{config.dance ? 'Alle Teilnehmenden sind zugeteilt.' : 'Alle Teilnehmenden haben ein Team.'}</li>}</motion.ul>
         </section>
         <section className="panel host" aria-labelledby="host-heading"><div className="panel-head"><span className="panel-icon"><Icon name="settings" /></span><div><h2 id="host-heading">Spielleitung</h2><p>Spiel und Ton steuern</p></div></div>
           <div className="host-body">

@@ -31,7 +31,7 @@ export async function exportResults(config: Config, game: Game, format: 'pdf' | 
     ctx.fillStyle = '#141634'; ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.fillStyle = '#ffc866'; ctx.font = 'bold 26px system-ui'; ctx.fillText('AUSLOSUNGSERGEBNIS', 76, 100);
     ctx.fillStyle = 'white'; ctx.font = '900 64px system-ui'; ctx.fillText(gameTitle(config), 76, 181, 1088);
-    ctx.fillStyle = '#c9c7e1'; ctx.font = '30px system-ui'; ctx.fillText(game.turns.length + ' Teilnehmende · ' + config.teams.length + ' Teams', 76, 238);
+    ctx.fillStyle = '#c9c7e1'; ctx.font = '30px system-ui'; ctx.fillText(game.turns.length + ' Teilnehmende · ' + config.teams.length + (config.dance ? ' Tanzpaare' : ' Teams'), 76, 238);
     let y = 316;
     for (const { team, block, continuation } of rows) {
       ctx.fillStyle = '#27274e'; ctx.beginPath(); ctx.roundRect(76, y - 28, 1088, 84 + 68 * block.length, 22); ctx.fill();

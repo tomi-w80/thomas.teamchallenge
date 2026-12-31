@@ -1,4 +1,4 @@
-import { ages, personName, validateConfig, type Assignment, type Config } from './model.ts';
+import { activeConfig, ages, genders, personName, validateConfig, type Assignment, type Config } from './model.ts';
 
 type Outcome =
   | { kind: 'ok'; options: string[]; score: number }
@@ -8,7 +8,11 @@ export function solve(config: Config, committed: Assignment = {}, next?: string,
   const invalid = validateConfig(config);
   const impossible = (message: string): Outcome => ({ kind: 'impossible', message });
   if (invalid) return impossible(invalid);
-  const { people, teams, rules } = config;
+  const { people, teams, rules } = activeConfig(config);
+  // Dance couples balance genders in place of age groups.
+  const groups: readonly string[] = config.dance ? genders : ages;
+  const groupOf = (i: number) => config.dance ? people[i].gender : people[i].age;
+  const balance = config.dance ? 'prefer' : rules.age;
   const n = people.length;
   const k = teams.length;
   if (!n || !k) return impossible('Lege mindestens eine Person und ein Team an.');
@@ -48,6 +52,7 @@ export function solve(config: Config, committed: Assignment = {}, next?: string,
     components[group].push(i);
     return group;
   });
+  if (config.dance && components.some(members => members.length > 2)) return impossible('Ein Tanzpaar besteht aus zwei Personen. Entferne Zusammen-Regeln, die mehr als zwei Personen verbinden.');
   const forPerson = (id: string) => belongs[personIndex.get(id)!];
   const apart = components.map(() => new Set<number>());
   const preference = components.map(() => new Map<number, { together: number; apart: number }>());
@@ -94,10 +99,10 @@ export function solve(config: Config, committed: Assignment = {}, next?: string,
   const conflict = apart.findIndex((list, i) => list.has(i));
   if (conflict >= 0) return impossible('Eine Zusammen- und Trennregel widersprechen sich bei ' + personName(people[components[conflict][0]]) + '.');
 
-  const counts = components.map(members => ages.map(age => members.filter(i => people[i].age === age).length));
-  const totals = ages.map((_, a) => counts.reduce((sum, row) => sum + row[a], 0));
-  const ageMax = totals.map(total => rules.age === 'required' ? Math.ceil(total / k) : n);
-  const ageMin = totals.map(total => rules.age === 'required' ? Math.floor(total / k) : 0);
+  const counts = components.map(members => groups.map(group => members.filter(i => groupOf(i) === group).length));
+  const totals = groups.map((_, a) => counts.reduce((sum, row) => sum + row[a], 0));
+  const ageMax = totals.map(total => balance === 'required' ? Math.ceil(total / k) : n);
+  const ageMin = totals.map(total => balance === 'required' ? Math.floor(total / k) : 0);
   const adultRequired = rules.adult === 'required' && adultCount >= k;
   if (adultRequired) ageMin[2] = Math.max(1, ageMin[2]);
   const selected = next === undefined ? -1 : forPerson(next);
@@ -105,13 +110,14 @@ export function solve(config: Config, committed: Assignment = {}, next?: string,
   const free = (c: number) => c !== selected && components[c].length === 1 && !pins[c].size && !apart[c].size && !preference[c].size && !preferredPins[c].size;
   const order = components.map((_, c) => c).filter(c => !free(c)).sort((a, b) =>
     Number(b === selected) - Number(a === selected) || pins[b].size - pins[a].size || apart[b].size - apart[a].size ||
-    components[b].length - components[a].length || preference[b].size - preference[a].size || counts[b][2] - counts[a][2]);
+    components[b].length - components[a].length || preference[b].size - preference[a].size || (counts[b][2] ?? 0) - (counts[a][2] ?? 0));
+  const open = groups.length;
   const kinds = (c: number) => [...counts[c], components[c].length - counts[c].reduce((x, y) => x + y, 0)];
-  const left = [components.map((_, c) => c).filter(free).reduce((sum, c) => sum.map((v, a) => v + kinds(c)[a]), [0, 0, 0, 0])];
+  const left = [components.map((_, c) => c).filter(free).reduce((sum, c) => sum.map((v, a) => v + kinds(c)[a]), Array<number>(open + 1).fill(0))];
   for (const c of [...order].reverse()) left.unshift(left[0].map((v, a) => v + kinds(c)[a]));
 
   const loads = teams.map(() => 0);
-  const ageLoads = ages.map(() => teams.map(() => 0));
+  const ageLoads = groups.map(() => teams.map(() => 0));
   const assigned = components.map(() => -1);
   const pinTotals = preferredPins.map(entries => [...entries.values()].reduce((sum, count) => sum + count, 0));
   const sizeWeight = n * 2 + 1;
@@ -120,7 +126,7 @@ export function solve(config: Config, committed: Assignment = {}, next?: string,
 
   const must = 1e9;
   const sizeStep = (load: number) => (rules.size === 'prefer' ? sizeWeight * (2 * load + 1) : 0) - (load < min ? must : 0);
-  const ageStep = (a: number, load: number) => a === 3 ? 0 : (rules.age === 'prefer' ? 2 * load + 1 : 0) -
+  const ageStep = (a: number, load: number) => a === open ? 0 : (balance === 'prefer' ? 2 * load + 1 : 0) -
     (load < ageMin[a] ? must : 0) - (a === 2 && !load && rules.adult !== 'off' && !adultRequired ? 4 : 0);
 
   // Min-cost flow (age -> team -> size) for everyone left. Ignores blocks and pair rules, so it is a
@@ -129,16 +135,16 @@ export function solve(config: Config, committed: Assignment = {}, next?: string,
     const size = loads.slice();
     const age = [...ageLoads.map(row => row.slice()), teams.map(() => 0)];
     const flow = age.map(() => teams.map(() => 0));
-    for (let source = 0; source < 4; source++) for (let unit = 0; unit < remaining[source]; unit++) {
-      const toAge = [Infinity, Infinity, Infinity, Infinity];
+    for (let source = 0; source <= open; source++) for (let unit = 0; unit < remaining[source]; unit++) {
+      const toAge = Array<number>(open + 1).fill(Infinity);
       const toTeam = teams.map(() => Infinity);
-      const ageFrom = [-1, -1, -1, -1];
+      const ageFrom = Array<number>(open + 1).fill(-1);
       const teamFrom = teams.map(() => -1);
       toAge[source] = 0;
       for (let changed = true; changed;) {
         changed = false;
-        for (let a = 0; a < 4; a++) for (let t = 0; t < k; t++) {
-          if (a === 3 || age[a][t] < ageMax[a]) {
+        for (let a = 0; a <= open; a++) for (let t = 0; t < k; t++) {
+          if (a === open || age[a][t] < ageMax[a]) {
             const d = toAge[a] + ageStep(a, age[a][t]);
             if (d < toTeam[t]) { toTeam[t] = d; teamFrom[t] = a; changed = true; }
           }
@@ -164,7 +170,7 @@ export function solve(config: Config, committed: Assignment = {}, next?: string,
     if (size.some(load => load < min) || ageMin.some((m, a) => age[a].some(load => load < m))) return Infinity;
     let cost = 0;
     if (rules.size === 'prefer') for (const load of size) cost += sizeWeight * load * load;
-    if (rules.age === 'prefer') for (let a = 0; a < 3; a++) for (const load of age[a]) cost += load * load;
+    if (balance === 'prefer') for (let a = 0; a < open; a++) for (const load of age[a]) cost += load * load;
     if (rules.adult !== 'off' && !adultRequired) cost += 4 * age[2].filter(load => !load).length;
     return cost;
   }
