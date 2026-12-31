@@ -101,15 +101,14 @@ export function solve(config: Config, committed: Assignment = {}, next?: string,
   const adultRequired = rules.adult === 'required' && adultCount >= k;
   if (adultRequired) ageMin[2] = Math.max(1, ageMin[2]);
   const selected = next === undefined ? -1 : forPerson(next);
-  const order = components.map((_, c) => c).sort((a, b) =>
-    pins[b].size - pins[a].size || apart[b].size - apart[a].size ||
-    components[b].length - components[a].length || counts[b][2] - counts[a][2]);
-  const leftSize = [0];
-  const leftAges = [[0, 0, 0]];
-  for (const c of [...order].reverse()) {
-    leftSize.unshift(leftSize[0] + components[c].length);
-    leftAges.unshift(leftAges[0].map((v, a) => v + counts[c][a]));
-  }
+  // People without any individual rule are interchangeable; relax() distributes them exactly.
+  const free = (c: number) => c !== selected && components[c].length === 1 && !pins[c].size && !apart[c].size && !preference[c].size && !preferredPins[c].size;
+  const order = components.map((_, c) => c).filter(c => !free(c)).sort((a, b) =>
+    Number(b === selected) - Number(a === selected) || pins[b].size - pins[a].size || apart[b].size - apart[a].size ||
+    components[b].length - components[a].length || preference[b].size - preference[a].size || counts[b][2] - counts[a][2]);
+  const kinds = (c: number) => [...counts[c], components[c].length - counts[c].reduce((x, y) => x + y, 0)];
+  const left = [components.map((_, c) => c).filter(free).reduce((sum, c) => sum.map((v, a) => v + kinds(c)[a]), [0, 0, 0, 0])];
+  for (const c of [...order].reverse()) left.unshift(left[0].map((v, a) => v + kinds(c)[a]));
 
   const loads = teams.map(() => 0);
   const ageLoads = ages.map(() => teams.map(() => 0));
@@ -119,42 +118,74 @@ export function solve(config: Config, committed: Assignment = {}, next?: string,
   let visited = 0;
   let limited = false;
 
-  // Relax indivisible blocks and all edges to get a lower bound for branch-and-bound.
-  function squareBound(loads: number[], remaining: number, maximum: number[]) {
-    const result = loads.slice();
-    while (remaining-- > 0) {
-      let best = -1;
-      for (let t = 0; t < k; t++) {
-        if (result[t] < maximum[t] && (best < 0 || result[t] < result[best])) best = t;
+  const must = 1e9;
+  const sizeStep = (load: number) => (rules.size === 'prefer' ? sizeWeight * (2 * load + 1) : 0) - (load < min ? must : 0);
+  const ageStep = (a: number, load: number) => a === 3 ? 0 : (rules.age === 'prefer' ? 2 * load + 1 : 0) -
+    (load < ageMin[a] ? must : 0) - (a === 2 && !load && rules.adult !== 'off' && !adultRequired ? 4 : 0);
+
+  // Min-cost flow (age -> team -> size) for everyone left. Ignores blocks and pair rules, so it is a
+  // lower bound while ruled people remain and the exact optimum once only interchangeable people do.
+  function relax(remaining: number[]) {
+    const size = loads.slice();
+    const age = [...ageLoads.map(row => row.slice()), teams.map(() => 0)];
+    const flow = age.map(() => teams.map(() => 0));
+    for (let source = 0; source < 4; source++) for (let unit = 0; unit < remaining[source]; unit++) {
+      const toAge = [Infinity, Infinity, Infinity, Infinity];
+      const toTeam = teams.map(() => Infinity);
+      const ageFrom = [-1, -1, -1, -1];
+      const teamFrom = teams.map(() => -1);
+      toAge[source] = 0;
+      for (let changed = true; changed;) {
+        changed = false;
+        for (let a = 0; a < 4; a++) for (let t = 0; t < k; t++) {
+          if (a === 3 || age[a][t] < ageMax[a]) {
+            const d = toAge[a] + ageStep(a, age[a][t]);
+            if (d < toTeam[t]) { toTeam[t] = d; teamFrom[t] = a; changed = true; }
+          }
+          if (flow[a][t]) {
+            const d = toTeam[t] - ageStep(a, age[a][t] - 1);
+            if (d < toAge[a]) { toAge[a] = d; ageFrom[a] = t; changed = true; }
+          }
+        }
       }
-      if (best < 0) return Infinity;
-      result[best]++;
+      let end = -1;
+      let best = Infinity;
+      for (let t = 0; t < k; t++) if (size[t] < caps[t] && toTeam[t] + sizeStep(size[t]) < best) { end = t; best = toTeam[t] + sizeStep(size[t]); }
+      if (end < 0) return Infinity;
+      size[end]++;
+      for (let t = end; ;) {
+        const a = teamFrom[t];
+        flow[a][t]++; age[a][t]++;
+        if (a === source) break;
+        t = ageFrom[a];
+        flow[a][t]--; age[a][t]--;
+      }
     }
-    return result.reduce((sum, x) => sum + x * x, 0);
+    if (size.some(load => load < min) || ageMin.some((m, a) => age[a].some(load => load < m))) return Infinity;
+    let cost = 0;
+    if (rules.size === 'prefer') for (const load of size) cost += sizeWeight * load * load;
+    if (rules.age === 'prefer') for (let a = 0; a < 3; a++) for (const load of age[a]) cost += load * load;
+    if (rules.adult !== 'off' && !adultRequired) cost += 4 * age[2].filter(load => !load).length;
+    return cost;
   }
 
   function search(forced: number, cutoff = Infinity) {
     let best = Infinity;
-    const visit = (depth: number, cost: number) => {
+    const place = (c: number, t: number, sign: number) => {
+      assigned[c] = sign > 0 ? t : -1;
+      loads[t] += sign * components[c].length;
+      counts[c].forEach((count, a) => { ageLoads[a][t] += sign * count; });
+    };
+    const visit = (depth: number, cost: number, lower: number) => {
       if (++visited > budget) { limited = true; return; }
-      if (loads.reduce((deficit, load) => deficit + Math.max(0, min - load), 0) > leftSize[depth]) return;
-      for (let a = 0; a < ages.length; a++) {
-        if (ageLoads[a].reduce((deficit, load) => deficit + Math.max(0, ageMin[a] - load), 0) > leftAges[depth][a]) return;
-      }
-      let lower = cost;
-      if (rules.size === 'prefer') lower += sizeWeight * squareBound(loads, leftSize[depth], caps);
-      if (rules.age === 'prefer') {
-        for (let a = 0; a < ages.length; a++) lower += squareBound(ageLoads[a], leftAges[depth][a], caps);
-      }
-      if (rules.adult !== 'off' && !adultRequired) lower += Math.max(0, ageLoads[2].filter(load => load === 0).length - leftAges[depth][2]) * 4;
       if (lower >= best || lower > cutoff) return;
       if (depth === order.length) { best = lower; return; }
       const c = order[depth];
       const pin = [...pins[c]][0];
       if (c === selected && pin !== undefined && pin !== forced) return;
-      const eligible = c === selected ? [forced] : pin !== undefined ? [pin] :
-        loads.map((_, t) => t).sort((a, b) => loads[a] - loads[b]);
+      const eligible = c === selected ? [forced] : pin !== undefined ? [pin] : loads.map((_, t) => t);
       const equivalent = new Set<number>();
+      const children: { t: number; cost: number; lower: number }[] = [];
       for (const t of eligible) {
         if (loads[t] + components[c].length > caps[t] ||
             counts[c].some((count, a) => ageLoads[a][t] + count > ageMax[a]) ||
@@ -164,21 +195,24 @@ export function solve(config: Config, committed: Assignment = {}, next?: string,
           !pins.some(set => set.has(t)) && !preferredPins.some(map => map.has(t));
         if (symmetric && equivalent.has(caps[t])) continue;
         if (symmetric) equivalent.add(caps[t]);
-        let penalty = pinTotals[c] - (preferredPins[c].get(t) ?? 0);
+        let next = cost + pinTotals[c] - (preferredPins[c].get(t) ?? 0);
         for (const [other, edge] of preference[c]) {
-          if (assigned[other] >= 0) penalty += assigned[other] === t ? edge.apart : edge.together;
+          if (assigned[other] >= 0) next += assigned[other] === t ? edge.apart : edge.together;
         }
-        assigned[c] = t;
-        loads[t] += components[c].length;
-        counts[c].forEach((count, a) => { ageLoads[a][t] += count; });
-        visit(depth + 1, cost + penalty);
-        counts[c].forEach((count, a) => { ageLoads[a][t] -= count; });
-        loads[t] -= components[c].length;
-        assigned[c] = -1;
+        place(c, t, 1);
+        children.push({ t, cost: next, lower: eligible.length === 1 && depth + 1 < order.length ? lower : next + relax(left[depth + 1]) });
+        place(c, t, -1);
+      }
+      children.sort((x, y) => x.lower - y.lower);
+      for (const child of children) {
+        if (!Number.isFinite(child.lower)) break;
+        place(c, child.t, 1);
+        visit(depth + 1, child.cost, child.lower);
+        place(c, child.t, -1);
         if (limited || best === lower) break;
       }
     };
-    visit(0, constant);
+    visit(0, constant, constant + relax(left[0]));
     return best;
   }
 

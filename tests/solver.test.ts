@@ -105,7 +105,7 @@ test('Unter gleichwertigen Teams sind alle Würfelergebnisse verfügbar', () => 
   assert.deepEqual(preference.options, ['t1']);
 });
 test('Suchlimit wird von einem Regelwiderspruch unterschieden', () => {
-  assert.equal(solve(fixture(7, 3), {}, undefined, 1).kind, 'limit');
+  assert.equal(solve(fixture(7, 3), {}, undefined, 0).kind, 'limit');
 });
 
 test('Optimale Optionen entsprechen für kleine Konfigurationen vollständiger Enumeration', () => {
@@ -186,6 +186,42 @@ test('25 Teilnehmende in sechs Teams mit Altersbalance und zwingender Trennung',
     const distribution = config.teams.map(t => config.people.filter(p => p.age === age && result[p.id] === t.id).length);
     assert.ok(distribution.every(n => n >= 1 && n <= 2));
   }
+});
+
+for (const [label, mix] of [['ohne Alterskategorien', [0, 0, 0]], ['mit je acht pro Kategorie', [8, 8, 8]], ['mit zwölf Erwachsenen', [6, 6, 12]]] as const) {
+  test('24 Teilnehmende in sechs Teams erreichen immer das Finale ' + label, () => {
+    let seed = 41;
+    const pick = (max: number) => {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      return (seed >>> 12) % max;
+    };
+    for (let round = 0; round < 20; round++) {
+      const config = fixture(24, 6);
+      let person = 0;
+      mix.forEach((count, a) => { for (let i = 0; i < count; i++) config.people[person++].age = ages[a]; });
+      if (round % 2) config.rules.pairs = [
+        { a: 'p0', b: 'p20', kind: 'apart', mode: 'required' },
+        { a: 'p1', b: 'p21', kind: 'apart', mode: 'required' },
+        { a: 'p23', b: 'p19', kind: 'together', mode: 'required' },
+      ];
+      const assigned: Assignment = {};
+      const waiting = config.people.map(p => p.id);
+      while (waiting.length) {
+        const [id] = waiting.splice(pick(waiting.length), 1);
+        const result = solve(config, assigned, id);
+        assert.equal(result.kind, 'ok', JSON.stringify({ result, assigned }));
+        assigned[id] = result.options[pick(result.options.length)];
+      }
+      assert.deepEqual(loads(config, assigned), [4, 4, 4, 4, 4, 4]);
+    }
+  });
+}
+test('Leere Teams bleiben nach zwölf Zügen wählbar', () => {
+  const config = fixture(24, 6);
+  const assigned = Object.fromEntries(config.people.slice(0, 12).map((p, i) => [p.id, 't' + i % 4]));
+  const result = solve(config, assigned, 'p12');
+  assert.equal(result.kind, 'ok');
+  assert.deepEqual(result.options, ['t0', 't1', 't2', 't3', 't4', 't5']);
 });
 
 test('Offene Paarregeln ohne zweite Person bleiben bei der Auslosung inaktiv', () => {
