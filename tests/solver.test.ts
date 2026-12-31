@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ages, defaultConfig, gameTitle, makePerson, makeTeam, validateConfig, type Assignment, type Config } from '../src/model.ts';
+import { activeConfig, ages, defaultConfig, gameTitle, makePerson, makeTeam, validateConfig, type Assignment, type Config } from '../src/model.ts';
 import { solve } from '../src/solver.ts';
 
 function fixture(n: number, k: number): Config {
@@ -241,6 +241,77 @@ test('Offene Paarregeln ohne zweite Person bleiben bei der Auslosung inaktiv', (
   const completed = solve(config, assigned, 'p1');
   assert.equal(completed.kind, 'ok');
   assert.deepEqual(completed.options, ['t1']);
+});
+
+function dance(women: number, men: number, open = 0): Config {
+  const config = fixture(women + men + open, 6);
+  config.dance = true;
+  config.people.forEach((p, i) => { p.gender = i < women ? 'Frau' : i < women + men ? 'Mann' : ''; });
+  return config;
+}
+function couples(config: Config, assigned: Assignment) {
+  const list = activeConfig(config).teams.map(t => config.people.filter(p => assigned[p.id] === t.id));
+  return { list, mixed: list.filter(c => c.some(p => p.gender === 'Frau') && c.some(p => p.gender === 'Mann')).length, single: list.filter(c => c.length === 1).length };
+}
+for (const [women, men, open] of [[12, 12, 0], [14, 10, 0], [9, 8, 0], [24, 0, 0], [0, 0, 24], [5, 7, 4], [1, 0, 0]] as const) {
+  test('Tanzpaare für ' + [women, men, open].join('/') + ' (Frauen/Männer/ohne Angabe)', () => {
+    const config = dance(women, men, open);
+    let seed = 7;
+    for (let round = 0; round < 12; round++) {
+      const assigned: Assignment = {};
+      const waiting = config.people.map(p => p.id);
+      const pick = (max: number) => {
+        seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+        return (seed >>> 12) % max;
+      };
+      while (waiting.length) {
+        const [id] = waiting.splice(pick(waiting.length), 1);
+        const result = solve(config, assigned, id);
+        assert.equal(result.kind, 'ok', JSON.stringify(result));
+        assigned[id] = result.options[pick(result.options.length)];
+      }
+      const { list, mixed, single } = couples(config, assigned);
+      assert.ok(list.every(c => c.length >= 1 && c.length <= 2));
+      assert.equal(single, config.people.length % 2);
+      if (!open) assert.equal(mixed, Math.min(women, men));
+      const same = list.filter(c => c.length === 2 && c[0].gender && c[0].gender === c[1].gender).length;
+      if (open) assert.equal(same, Math.max(0, Math.ceil((Math.abs(women - men) - open) / 2)));
+    }
+  });
+}
+test('Tanzpaare beachten Paarregeln und lassen Teamregeln ruhen', () => {
+  const config = dance(6, 6);
+  config.people.forEach(p => { p.family = 'Müller'; });
+  Object.assign(config.rules, { size: 'required', age: 'required', adult: 'required', family: 'required' });
+  config.rules.pins = [{ person: 'p0', team: 't0', mode: 'required' }];
+  config.rules.pairs = [
+    { a: 'p0', b: 'p6', kind: 'together', mode: 'required' },
+    { a: 'p1', b: 'p2', kind: 'together', mode: 'required' },
+    { a: 'p3', b: 'p7', kind: 'apart', mode: 'required' },
+  ];
+  const assigned = draw(config);
+  assert.equal(assigned.p0, assigned.p6);
+  assert.equal(assigned.p1, assigned.p2);
+  assert.notEqual(assigned.p3, assigned.p7);
+  assert.equal(couples(config, assigned).mixed, 4);
+  config.rules.pairs.push({ a: 'p0', b: 'p8', kind: 'together', mode: 'required' });
+  const tooMany = solve(config);
+  assert.equal(tooMany.kind, 'impossible');
+  assert.match(tooMany.message, /zwei Personen/);
+});
+test('Die Spielart Tanzpaare lässt gespeicherte Teams unverändert und wird geprüft', () => {
+  const config = dance(2, 2);
+  const teams = structuredClone(config.teams);
+  assert.equal(activeConfig(config).teams.length, 2);
+  assert.deepEqual(config.teams, teams);
+  config.dance = false;
+  assert.equal(activeConfig(config), config);
+  assert.equal(validateConfig(config), undefined);
+  delete config.dance;
+  config.people.forEach(p => { delete p.gender; });
+  assert.equal(validateConfig(config), undefined);
+  assert.ok(validateConfig({ ...config, dance: 'ja' } as unknown as Config));
+  assert.ok(validateConfig({ ...config, people: [{ ...config.people[0], gender: 'x' }] } as unknown as Config));
 });
 
 test('Ein eigener Spieltitel bleibt mit älteren Konfigurationen kompatibel', () => {

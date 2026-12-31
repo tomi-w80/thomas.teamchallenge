@@ -1,5 +1,7 @@
 export const ages = ['Kind', 'Jugendlicher', 'Erwachsener'] as const;
 export type Age = typeof ages[number];
+export const genders = ['Frau', 'Mann'] as const;
+export type Gender = typeof genders[number];
 export const figures = ['🦊', '🐼', '🐸', '🐙', '🦉', '🐯', '🐨', '🐰', '🐧', '🐝', '🦄', '🐻'];
 export const symbols = ['☄', '✦', '☾', '♦', '✸', '❆', '♥', '♫', '☀', '♣'];
 export const colors = ['#fa7798', '#70ddf5', '#ffc866', '#b69bff', '#81eaaa', '#ff9e7d'];
@@ -10,6 +12,7 @@ export interface Person {
   first: string;
   last: string;
   age: Age | '';
+  gender?: Gender | '';
   avatar: string;
   photo?: string;
   family: string;
@@ -21,6 +24,7 @@ export type Pair = { a: string; b: string; kind: 'together' | 'apart'; mode: Exc
 export type Pin = { person: string; team: string; mode: Exclude<Mode, 'off'> };
 export interface Config {
   title?: string;
+  dance?: boolean;
   people: Person[];
   teams: Team[];
   rules: { size: Mode; age: Mode; adult: Mode; family: Mode; pairs: Pair[]; pins: Pin[] };
@@ -44,17 +48,29 @@ export const defaultConfig = (): Config => ({
   rules: { size: 'prefer', age: 'prefer', adult: 'prefer', family: 'off', pairs: [], pins: [] },
 });
 
+// Dance couples are derived from the number of people. Teams and their rules stay stored for the team mode.
+export function activeConfig(config: Config): Config {
+  if (!config.dance) return config;
+  return {
+    ...config,
+    teams: Array.from({ length: Math.ceil(config.people.length / 2) }, (_, i) => ({ ...makeTeam(i, 2), id: 'paar-' + (i + 1), name: 'Tanzpaar ' + (i + 1) })),
+    rules: { ...config.rules, size: 'prefer', age: 'off', adult: 'off', family: 'off', pins: [] },
+  };
+}
+
 const modes = new Set(['off', 'prefer', 'required']);
 export function validateConfig(config: Config): string | undefined {
   if (!Array.isArray(config?.people) || !Array.isArray(config.teams) || !config.rules ||
       !Array.isArray(config.rules.pairs) || !Array.isArray(config.rules.pins)) return 'Die Konfigurationsdatei hat ein ungültiges Format.';
   if (config.title !== undefined && (typeof config.title !== 'string' || !config.title.trim())) return 'Der Spieltitel muss Text enthalten.';
+  if (config.dance !== undefined && typeof config.dance !== 'boolean') return 'Die Einstellung für Tanzpaare ist ungültig.';
   const keys = new Set<string>();
   const validId = (id: unknown) => typeof id === 'string' && /^[a-zA-Z0-9-]+$/.test(id) && !['constructor', 'prototype', 'toString', 'valueOf', 'hasOwnProperty'].includes(id);
   for (const p of config.people) {
     if (!p || !validId(p.id) || keys.has(p.id) || typeof p.first !== 'string' || !p.first.trim() ||
         ![p.last, p.family, p.notes].every(field => typeof field === 'string') ||
         !figures.includes(p.avatar) || (p.age !== '' && !ages.includes(p.age)) ||
+        (p.gender !== undefined && p.gender !== '' && !genders.includes(p.gender)) ||
         (p.photo !== undefined && (typeof p.photo !== 'string' || !validPhoto(p.photo)))) return 'Mindestens eine Person enthält ungültige Daten oder eine doppelte ID.';
     keys.add(p.id);
   }

@@ -145,3 +145,7 @@ dialog::backdrop{background:#090b20c9;backdrop-filter:blur(4px)}
 .team-count label{display:grid;gap:4px;font-size:.88rem;font-weight:750}
 .team-count input{width:7.5rem;min-height:42px}
 @media(max-width:500px){.setup-list>li:not(.team-fields){flex-wrap:wrap}.setup-list .inline-age{max-width:100%}.team-count input{width:7rem}}
+.choice{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:14px}
+.choice button{display:grid;gap:2px;text-align:left;border:1px solid #414268;border-radius:12px;background:#252748;padding:11px 13px}
+.choice button[aria-pressed="true"]{border-color:#d6bdff;background:#51407c}
+.choice small{color:#d4cee9}

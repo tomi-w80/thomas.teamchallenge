@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Avatar, AvatarPicker } from './Avatar.tsx';
-import { ages, gameTitle, makePerson, makeTeam, personName, symbols, type Config, type Mode, type Pair, type Person } from './model.ts';
+import { ages, gameTitle, genders, makePerson, makeTeam, personName, symbols, type Config, type Mode, type Pair, type Person } from './model.ts';
 import { exportConfig, readConfig } from './storage.ts';
 
 type Page = 'people' | 'teams' | 'rules' | 'general';
@@ -39,6 +39,10 @@ export function Setup({ config, change, rename, close }: {
   const [kind, setKind] = useState<RuleType | ''>('');
   const [mode, setMode] = useState<Pair['mode'] | ''>('');
   const { people, teams, rules } = config;
+  const women = people.filter(p => p.gender === 'Frau').length;
+  const men = people.filter(p => p.gender === 'Mann').length;
+  const unknown = people.length - women - men;
+  const mixed = Math.min(women, men);
   const rulePerson = people.find(person => person.id === rulePersonId);
   const draftPerson = people.find(person => person.id === draft?.id);
   const rulePersonName = rulePerson ? personName(rulePerson) : '';
@@ -194,6 +198,7 @@ export function Setup({ config, change, rename, close }: {
         <div className="fields"><label>Vorname<input required value={draft.first} onChange={e => setDraft({ ...draft, first: e.target.value })} /></label>
           <label>Nachname<input value={draft.last} onChange={e => setDraft({ ...draft, last: e.target.value })} /></label>
           <label>Alterskategorie<select value={draft.age} onChange={e => setDraft({ ...draft, age: e.target.value as Person['age'] })}><option value="">Offen</option>{ages.map(age => <option key={age}>{age}</option>)}</select></label>
+          <label>Geschlecht<select value={draft.gender ?? ''} onChange={e => setDraft({ ...draft, gender: e.target.value as Person['gender'] })}><option value="">Keine Angabe</option>{genders.map(gender => <option key={gender}>{gender}</option>)}</select></label>
           <label>Familienzugehörigkeit<input value={draft.family} onChange={e => setDraft({ ...draft, family: e.target.value })} /></label></div>
         <label>Bemerkungen<textarea rows={2} value={draft.notes} onChange={e => setDraft({ ...draft, notes: e.target.value })} /></label>
         <div className="actions">
@@ -204,7 +209,7 @@ export function Setup({ config, change, rename, close }: {
       </form> : newList !== undefined ? <form onSubmit={replacePeople} className="field-stack">
         <h3>Neue Teilnehmerliste</h3>
         <label>Namen, einer pro Zeile<textarea autoFocus required rows={8} value={newList} onChange={e => setNewList(e.target.value)} /></label>
-        <p className="setup-help">Die neue Liste ersetzt die bisherige und entfernt ihre individuellen Regeln. Alterskategorien kannst du anschließend in der Liste auswählen.</p>
+        <p className="setup-help">Die neue Liste ersetzt die bisherige und entfernt ihre individuellen Regeln. {config.dance ? 'Das Geschlecht' : 'Alterskategorien'} kannst du anschließend in der Liste auswählen.</p>
         <div className="actions"><button className="button primary" disabled={!newList.trim()}>Teilnehmerliste ersetzen</button>
           <button type="button" className="button secondary" onClick={() => setNewList(undefined)}>Abbrechen</button></div>
       </form> : <>
@@ -221,17 +226,30 @@ export function Setup({ config, change, rename, close }: {
             <button type="button" className="button secondary" onClick={() => setConfirmClear(false)}>Abbrechen</button>
           </div>
         </section>}
-        {people.length ? <p className="setup-help">{people.filter(p => !p.age).length} ohne Alterskategorie. Für eine ausgewogene Mischung wähle für jede Person eine Kategorie aus.</p>
+        {people.length ? <p className="setup-help">{config.dance ? (unknown ? unknown + ' ohne Angabe. Damit möglichst immer eine Frau und ein Mann zusammen tanzen, wähle für jede Person das Geschlecht aus.' : 'Das Geschlecht ist für alle Personen eingetragen.') : <>{people.filter(p => !p.age).length} ohne Alterskategorie. Für eine ausgewogene Mischung wähle für jede Person eine Kategorie aus.</>}</p>
           : <p className="setup-help">Die Teilnehmerliste ist leer. Füge einzelne Personen hinzu oder füge eine Namensliste ein.</p>}
         <ul className="setup-list">{people.map(p => <li key={p.id}><Avatar person={p} /><div className="grow">
           <strong>{personName(p)}</strong>{p.family && <small>{p.family}</small>}
-        </div><select className="inline-age" aria-label={'Alterskategorie für ' + personName(p)} value={p.age} onChange={event => {
+        </div>{config.dance ? <select className="inline-age" aria-label={'Geschlecht für ' + personName(p)} value={p.gender ?? ''} onChange={event => {
+          change({ ...config, people: people.map(person => person.id === p.id ? { ...person, gender: event.target.value as Person['gender'] } : person) });
+        }}><option value="">Keine Angabe</option>{genders.map(gender => <option key={gender}>{gender}</option>)}</select> : <select className="inline-age" aria-label={'Alterskategorie für ' + personName(p)} value={p.age} onChange={event => {
           change({ ...config, people: people.map(person => person.id === p.id ? { ...person, age: event.target.value as Person['age'] } : person) });
-        }}><option value="">Alter offen</option>{ages.map(age => <option key={age}>{age}</option>)}</select>{remove === p.id ? <><button className="button danger" onClick={() => deletePerson(p.id)}>Entfernen</button><button className="mini" aria-label="Entfernen abbrechen" onClick={() => setRemove(undefined)}>×</button></> :
+        }}><option value="">Alter offen</option>{ages.map(age => <option key={age}>{age}</option>)}</select>}{remove === p.id ? <><button className="button danger" onClick={() => deletePerson(p.id)}>Entfernen</button><button className="mini" aria-label="Entfernen abbrechen" onClick={() => setRemove(undefined)}>×</button></> :
           <><button className="button secondary" onClick={() => setDraft(p)}>Bearbeiten</button>
           <button className="button secondary" aria-label={'Regeln für ' + personName(p)} onClick={() => openRules(p)}>Regeln</button><button className="mini" aria-label={personName(p) + ' entfernen'} onClick={() => setRemove(p.id)}>×</button></>}</li>)}</ul>
       </>)}
-      {page === 'teams' && <>
+      {page === 'teams' && <div className="choice" role="group" aria-label="Spielart">
+        <button aria-pressed={!config.dance} onClick={() => { if (config.dance) change({ ...config, dance: false }); }}><strong>Teams</strong><small>Anzahl und Größe frei wählbar</small></button>
+        <button aria-pressed={!!config.dance} onClick={() => { if (!config.dance) change({ ...config, dance: true }); }}><strong>Tanzpaare</strong><small>Zwei Personen, möglichst Frau und Mann</small></button>
+      </div>}
+      {page === 'teams' && config.dance && <div className="field-stack">
+        <h3>{Math.ceil(people.length / 2)} Tanzpaare für {people.length} Personen</h3>
+        <p>{women} {women === 1 ? 'Frau' : 'Frauen'}, {men} {men === 1 ? 'Mann' : 'Männer'}, {unknown} ohne Angabe. Damit {mixed === 1 ? 'ist' : 'sind'} bis zu {mixed} {mixed === 1 ? 'gemischtes Paar' : 'gemischte Paare'} möglich.</p>
+        {people.length % 2 === 1 && <p>Bei ungerader Personenzahl bleibt eine Person ohne Tanzpartner.</p>}
+        <p className="setup-help">Die Anzahl der Paare folgt der Teilnehmerliste. Gibt es mehr Frauen als Männer oder umgekehrt, tanzen die übrigen Personen miteinander. Deine Team-Einstellungen bleiben für die Spielart Teams erhalten.</p>
+        <div className="actions"><button className="button primary" onClick={() => { setDraft(undefined); showPage('people'); }}>Geschlecht eintragen</button></div>
+      </div>}
+      {page === 'teams' && !config.dance && <>
         <div className="setup-bar"><form className="team-count" onSubmit={saveCount}>
           <label>Anzahl der Teams<input type="number" min="1" step="1" required value={teamCount} onChange={event => { setTeamCount(event.target.value); setConfirmCount(undefined); }} /></label>
           <button className="button primary" disabled={Number(teamCount) === teams.length}>Übernehmen</button>
@@ -266,10 +284,10 @@ export function Setup({ config, change, rename, close }: {
         {rulePerson && <div className="setup-bar rule-form"><h3>Regeln für {rulePersonName}</h3>
           <button className="button secondary" onClick={() => { setDraft(undefined); openRules(); }}>Alle Regeln</button>
         </div>}
-        <div className="fields">{([
+        {config.dance ? <p className="setup-help">Bei Tanzpaaren gelten nur Paarregeln: „Zusammenbleiben“ bildet ein festes Tanzpaar, „Getrennt bleiben“ schließt es aus. Größen-, Alters-, Familien- und feste Teamregeln ruhen.</p> : <div className="fields">{([
           ['size', 'Gleich große Teams'], ['age', 'Ausgewogene Altersgruppen'],
           ['adult', 'Ein Erwachsener pro Team, sofern möglich'], ['family', 'Familien aufteilen'],
-        ] as const).map(([key, label]) => <label key={key}>{label}<select value={rules[key]} onChange={e => change({ ...config, rules: { ...rules, [key]: e.target.value as Mode } })}>{Object.entries(modeNames).map(([value, name]) => <option value={value} key={value}>{name}</option>)}</select></label>)}</div>
+        ] as const).map(([key, label]) => <label key={key}>{label}<select value={rules[key]} onChange={e => change({ ...config, rules: { ...rules, [key]: e.target.value as Mode } })}>{Object.entries(modeNames).map(([value, name]) => <option value={value} key={value}>{name}</option>)}</select></label>)}</div>}
         <form className="field-stack rule-form" noValidate onChange={() => { setRuleError(''); setRuleSaved(''); }}
           onSubmit={event => { event.preventDefault(); saveRule(); }}>
           <h3>{editingPair ? 'Offene Regel ergänzen' : 'Individuelle Regel hinzufügen'}</h3>
@@ -286,7 +304,7 @@ export function Setup({ config, change, rename, close }: {
               setKind(event.target.value as RuleType | '');
               setB('');
               setTeam('');
-            }}><option value="">Auswählen</option><option value="together">Zusammenbleiben</option><option value="apart">Getrennt bleiben</option><option value="pin" disabled={!!editingPair || !teams.length}>Festes Team</option></select></label>
+            }}><option value="">Auswählen</option><option value="together">Zusammenbleiben</option><option value="apart">Getrennt bleiben</option><option value="pin" disabled={!!editingPair || !teams.length || config.dance}>Festes Team</option></select></label>
             {kind === 'pin' && <label>Team<select required value={team} onChange={event => setTeam(event.target.value)}>
               <option value="">Auswählen</option>{teams.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}</select></label>}
             {(kind === 'apart' || kind === 'together') && <label>Zweite Person (optional)<select value={b} onChange={event => setB(event.target.value)}>
@@ -314,7 +332,7 @@ export function Setup({ config, change, rename, close }: {
             change({ ...config, rules: { ...rules, pairs: rules.pairs.filter(pair => pair !== p) } });
           }}>×</button>
         </li>)}
-          {visiblePins.map((p, i) => <li key={'pin-' + i}><span className="grow">{personLabel(p.person)} → {teams.find(t => t.id === p.team)?.name} · {modeNames[p.mode]}</span><button aria-label="Teamregel entfernen" className="mini" onClick={() => change({ ...config, rules: { ...rules, pins: rules.pins.filter(pin => pin !== p) } })}>×</button></li>)}</ul>
+          {visiblePins.map((p, i) => <li key={'pin-' + i}><span className="grow">{personLabel(p.person)} → {teams.find(t => t.id === p.team)?.name} · {modeNames[p.mode]}{config.dance && <small>Ruht bei Tanzpaaren</small>}</span><button aria-label="Teamregel entfernen" className="mini" onClick={() => change({ ...config, rules: { ...rules, pins: rules.pins.filter(pin => pin !== p) } })}>×</button></li>)}</ul>
       </div>}
       {message && <p className="error" role="alert">{message}</p>}
     </div>
